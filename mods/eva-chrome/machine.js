@@ -1,6 +1,7 @@
 // Host readouts for the command deck: CPU, memory, network, thermal state, power
 // and the watts going into the battery while it charges.
 // macOS: one `sh -c` every POLL ms prints every source, split by SEP; no sudo.
+// Linux: the same, reading /proc and /sys only (LINUX_SCRIPT); no sudo, no extra packages.
 // Windows: one PowerShell run of host.ps1 every WINDOWS_POLL ms.
 import { exec, window, appHome } from "herdr";
 
@@ -202,6 +203,165 @@ export function snapshotWindows(raw, prev, now) {
   };
 }
 
+// Linux. Each section prints nothing when its source is missing (no battery, no PSI, a
+// sensor that won't read), and its parser then reports null or "no battery".
+export const LINUX_SCRIPT = [
+  "head -n 1 /proc/stat",
+  "grep -E '^(MemTotal|MemAvailable):' /proc/meminfo",
+  "cat /proc/pressure/memory 2>/dev/null",
+  // The default route's interface, then its byte counters.
+  "i=$(awk '$2 == \"00000000\" { print $1; exit }' /proc/net/route); [ -n \"$i\" ] && echo \"$i $(cat /sys/class/net/$i/statistics/rx_bytes) $(cat /sys/class/net/$i/statistics/tx_bytes)\"",
+  "(cd /sys/class/power_supply 2>/dev/null && grep -sH . */type */scope */online */status */capacity */energy_now */energy_full */charge_now */charge_full */power_now */current_now */voltage_now)",
+  "(cd /sys/devices/system/cpu/cpufreq 2>/dev/null && grep -sH . policy*/cpuinfo_max_freq policy*/scaling_max_freq)",
+  // One line per hwmon temperature: chip|label|millidegrees|crit millidegrees.
+  "for t in /sys/class/hwmon/hwmon*/temp*_input; do [ -r \"$t\" ] || continue; b=${t%_input}; echo \"$(cat ${t%/*}/name 2>/dev/null)|$(cat ${b}_label 2>/dev/null)|$(cat $t 2>/dev/null)|$(cat ${b}_crit 2>/dev/null)\"; done",
+].join(`; echo ${SEP}; `);
+
+// /proc/stat's first line, in GetSystemTimes' shape so cpuLoad applies (kernel includes idle).
+// iowait counts as idle; guest time is already inside user.
+export function parseLinuxCpu(text) {
+  const f = text.match(/^cpu\s+(.+)$/m)?.[1].trim().split(/\s+/).map(Number);
+  if (!f || f.length < 4 || f.some(Number.isNaN)) return null;
+  const [user, nice, system, idle, iowait = 0, irq = 0, softirq = 0, steal = 0] = f;
+  return { idle: idle + iowait, kernel: system + irq + softirq + steal + idle + iowait, user: user + nice };
+}
+
+// Used is MemAvailable against MemTotal, as free(1) counts it. The red trigger is PSI, Linux's own
+// pressure measure (kernel 4.20+): `some` / `full` avg10 is the share of the last 10 s that some /
+// all tasks stalled waiting for memory. Without PSI it falls back to Windows' 90% / 95% used.
+const PSI_STALL = 10;
+export function parseLinuxMemory(meminfo, psi) {
+  const kb = (key) => Number(meminfo.match(new RegExp(`^${key}:\\s*(\\d+)`, "m"))?.[1]);
+  const total = kb("MemTotal"), available = kb("MemAvailable");
+  if (!(total > 0) || Number.isNaN(available)) return null;
+  const stall = (kind) => Number(psi.match(new RegExp(`^${kind} avg10=([\\d.]+)`, "m"))?.[1]);
+  const some = stall("some"), full = stall("full");
+  if (Number.isNaN(some)) return winMemory({ memTotal: total, memAvail: available });
+  return {
+    used: (1 - available / total) * 100,
+    pressure: full >= PSI_STALL ? "critical" : some >= PSI_STALL ? "warn" : "normal",
+  };
+}
+
+// "<interface> <rx bytes> <tx bytes>"; nothing without a default route.
+export function parseLinuxNet(text) {
+  const [nic, rx, tx] = text.trim().split(/\s+/);
+  const counters = { nic, rx: Number(rx), tx: Number(tx) };
+  return nic && Number.isFinite(counters.rx) && Number.isFinite(counters.tx) ? counters : null;
+}
+
+// /sys/class/power_supply as `grep -H` lines, "<supply>/<field>:<value>". Batteries in peripherals
+// (a wireless mouse, a gamepad) have scope Device and are left out. Energy comes in µWh and µW;
+// some batteries report charge in µAh and current in µA instead, and some report a negative
+// current while discharging. No system battery (a desktop) reads as external, as on Windows.
+const reading = (value) => (value == null || value === "" ? NaN : Number(value));
+function minutesLeft(cells) {
+  for (const [stock, flow] of [["energy_now", "power_now"], ["charge_now", "current_now"]]) {
+    const left = cells.reduce((sum, s) => sum + reading(s[stock]), 0);
+    const draw = cells.reduce((sum, s) => sum + Math.abs(reading(s[flow])), 0);
+    if (Number.isFinite(left) && draw > 0) return (left / draw) * 60;
+  }
+  return null;
+}
+const watts = (s) =>
+  Math.abs(reading(s.power_now)) / 1e6 || (Math.abs(reading(s.current_now)) * reading(s.voltage_now)) / 1e12 || 0;
+
+export function parseLinuxPower(text) {
+  const supplies = {};
+  for (const l of text.split("\n")) {
+    const m = l.match(/^([^/]+)\/([a-z_]+):(.*)$/);
+    if (m) (supplies[m[1]] ??= {})[m[2]] = m[3].trim();
+  }
+  const system = Object.values(supplies).filter((s) => s.scope !== "Device");
+  const cells = system.filter((s) => s.type === "Battery");
+  if (!cells.length) return { battery: { percent: null, external: true, remaining: null }, charge: null };
+  // Several batteries (some ThinkPads): weigh each by its size when every one reports it.
+  const levels = cells.map((s) => reading(s.capacity));
+  const sizes = cells.map((s) => reading(s.energy_full) || reading(s.charge_full));
+  const percent = !levels.every(Number.isFinite)
+    ? null
+    : Math.round(
+        sizes.every((n) => n > 0)
+          ? levels.reduce((sum, l, i) => sum + l * sizes[i], 0) / sizes.reduce((a, b) => a + b, 0)
+          : levels.reduce((a, b) => a + b, 0) / levels.length,
+      );
+  const mains = system.filter((s) => s.type !== "Battery" && s.online != null);
+  const external = mains.length
+    ? mains.some((s) => s.online === "1")
+    : !cells.some((s) => s.status === "Discharging");
+  const charging = cells.filter((s) => s.status === "Charging");
+  return {
+    battery: { percent, external, remaining: external ? null : minutesLeft(cells) },
+    charge: charging.length ? charging.reduce((sum, s) => sum + watts(s), 0) || null : null,
+  };
+}
+
+// Linux reads the CPU's temperature without sudo (hwmon), so THERM shows °C. Sensors, best
+// first: AMD's Tdie, else Tctl (older Threadrippers offset Tctl by up to 27 °C), Intel's package,
+// then the generic CPU zones of ARM boards and ACPI. Hot is the sensor's crit, else HOT_C.
+// THROTTLED is cpufreq's cap against the top speed, the slowest policy's, as on Windows.
+const CPU_SENSORS = [
+  ["k10temp", /^Tdie$/],
+  ["zenpower", /^Tdie$/],
+  ["k10temp", /^Tctl$/],
+  ["zenpower", /^Tctl$/],
+  ["coretemp", /^Package id \d+$/],
+  ["cpu_thermal", /.*/],
+  ["acpitz", /.*/],
+];
+const HOT_C = 95;
+export function parseLinuxThermal(freq, temps) {
+  const policies = {};
+  for (const l of freq.split("\n")) {
+    const m = l.match(/^(policy\d+)\/(\w+):(\d+)/);
+    if (m) (policies[m[1]] ??= {})[m[2]] = Number(m[3]);
+  }
+  const caps = Object.values(policies)
+    .filter((p) => p.cpuinfo_max_freq > 0 && p.scaling_max_freq > 0)
+    .map((p) => p.scaling_max_freq / p.cpuinfo_max_freq);
+  const limit = caps.length ? Math.min(100, Math.round(Math.min(...caps) * 100)) : null;
+  const sensors = temps
+    .split("\n")
+    .map((l) => l.split("|"))
+    .filter((f) => f.length === 4 && f[2] !== "")
+    .map(([chip, label, input, crit]) => ({ chip, label, celsius: Number(input) / 1000, crit: Number(crit) / 1000 }))
+    .filter((s) => Number.isFinite(s.celsius));
+  let cpu = null;
+  for (const [chip, label] of CPU_SENSORS) {
+    cpu = sensors.find((s) => s.chip === chip && label.test(s.label));
+    if (cpu) break;
+  }
+  if (limit == null && !cpu) return null;
+  return {
+    throttled: limit != null && limit < 100,
+    limit,
+    celsius: cpu ? cpu.celsius : null,
+    hot: Boolean(cpu) && cpu.celsius >= (cpu.crit > 0 ? cpu.crit : HOT_C),
+  };
+}
+
+export function snapshotLinux(stdout, prev, now) {
+  const [stat = "", meminfo = "", psi = "", nic = "", power = "", freq = "", temps = ""] = stdout
+    .split(SEP)
+    .map((s) => s.trim());
+  const times = parseLinuxCpu(stat);
+  const counters = parseLinuxNet(nic);
+  const net = counters && { ...counters, at: now };
+  const { battery, charge } = parseLinuxPower(power);
+  return {
+    battery,
+    ...deadline(battery, prev, now),
+    memory: parseLinuxMemory(meminfo, psi),
+    cpu: cpuLoad(prev?.times, times) ?? prev?.cpu ?? null,
+    times,
+    net,
+    // Another interface's counters are no baseline.
+    rate: prev?.net?.nic === net?.nic ? netRate(prev?.net, net) : null,
+    thermal: parseLinuxThermal(freq, temps),
+    charge,
+  };
+}
+
 async function readWindows() {
   const r = await exec(
     "powershell",
@@ -217,18 +377,23 @@ export const machine = () => state;
 
 export function startMachine(cx) {
   cx.spawn(async (cx) => {
-    let onWindows = null;
+    // window() is null while the mod loads: until it isn't, polls run the macOS script.
+    let platform = null;
     for (;;) {
-      onWindows ??= window() ? window().platform === "windows" : null;
+      platform ??= window()?.platform ?? null;
       try {
-        state = onWindows
-          ? snapshotWindows(await readWindows(), state, Date.now())
-          : snapshot((await exec("sh", ["-c", SCRIPT])).stdout, state, Date.now());
+        if (platform === "windows") state = snapshotWindows(await readWindows(), state, Date.now());
+        else if (platform === "linux") {
+          const { stdout } = await exec("sh", ["-c", LINUX_SCRIPT]);
+          // A reading the macOS script took before the platform was known is no baseline:
+          // on Linux its `ps` sum over a missing core count pins CPU at 100%.
+          state = snapshotLinux(stdout, state?.times ? state : null, Date.now());
+        } else state = snapshot((await exec("sh", ["-c", SCRIPT])).stdout, state, Date.now());
       } catch {
         // Keep the last reading; the next poll tries again.
       }
       cx.notify();
-      await cx.sleep(onWindows ? WINDOWS_POLL : POLL);
+      await cx.sleep(platform === "windows" ? WINDOWS_POLL : POLL);
     }
   });
 }

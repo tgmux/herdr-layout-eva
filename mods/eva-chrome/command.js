@@ -103,12 +103,16 @@ function host(m) {
     .child(v_flex().flex_none().gap(3).child(plate("外部", source === "external")).child(plate("内部", source === "internal")))
     .child(v_flex().flex_1().min_w(0).gap(1).justify_center().children(supply));
   const thermal = m?.thermal;
+  // Linux adds the CPU's temperature (celsius) and whether it reached its hot mark.
+  const thermTone = !thermal ? C.dim : thermal.throttled || thermal.hot ? C.red : C.green;
+  const thermText = !thermal ? "--" : thermal.throttled ? `THROTTLED ${thermal.limit}%` : thermal.hot ? "HOT" : "NOMINAL";
+  const celsius = thermal?.celsius == null ? [] : [digits(String(Math.round(thermal.celsius)), thermTone), unit("°C", thermTone)];
   return v_flex().w(244).h_full().flex_none().justify_center().gap(2).px(14).bg("#0f0a18").border_l(1).border_color(C.dim)
     .child(div().font_family(MONO).text_size(9).text_color(C.orange).child("機体状態 / HOST"))
     .child(meter("演算", "CPU", m?.cpu, m?.cpu >= 90))
     .child(meter("記憶", "MEM", m?.memory?.used, m?.memory && m.memory.pressure !== "normal"))
     .child(row("通信", "NET", unit("↓"), ...rate(m?.rate?.rx), unit("↑"), ...rate(m?.rate?.tx)))
-    .child(row("冷却", "THERM", unit(!thermal ? "--" : thermal.throttled ? `THROTTLED ${thermal.limit}%` : "NOMINAL", !thermal ? C.dim : thermal.throttled ? C.red : C.green)))
+    .child(row("冷却", "THERM", ...celsius, unit(thermText, thermTone)))
     .child(power);
 }
 
