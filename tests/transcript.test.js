@@ -12,7 +12,9 @@ vi.mock("herdr", () => ({
   },
   home: () => "/nonexistent",
   readTextFile: async () => null,
+  window: () => platform,
 }));
+let platform = null;
 
 const { transcript } = await import("../mods/eva-agents/sync.js");
 
@@ -36,6 +38,7 @@ const scansRun = () => calls.filter(([cmd]) => !isStat(cmd));
 
 beforeEach(() => {
   calls.length = 0;
+  platform = null;
 });
 
 describe("transcript", () => {
@@ -118,5 +121,16 @@ describe("transcript", () => {
     const [, args, options] = scansRun().at(-1);
     expect(script(args)).not.toContain("head -c");
     expect(options).toEqual({ timeout: 600000 });
+  });
+
+  it("stat 依平台選旗標：Linux 的 GNU stat 用 -c %s，macOS 的 BSD stat 用 -f %z", async () => {
+    machine({ size: () => 10, lines: 0 });
+    const f = file();
+    await transcript(f);
+    platform = { platform: "linux" };
+    const g = file();
+    await transcript(g);
+    const stats = calls.filter(([cmd]) => isStat(cmd)).map(([, args]) => args);
+    expect(stats).toEqual([["-f", "%z", f], ["-c", "%s", g]]);
   });
 });

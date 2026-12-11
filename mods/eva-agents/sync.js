@@ -24,6 +24,8 @@ const POLL = 15000;
 const WINDOWS_POLL = 20000;
 const WINDOWS_READERS = new Set(["claude", "codex"]);
 const isWindows = () => window()?.platform === "windows";
+// A file's size in bytes: GNU stat (Linux) takes -c %s, BSD stat (macOS) -f %z.
+const statSize = (file) => (window()?.platform === "linux" ? ["-c", "%s", file] : ["-f", "%z", file]);
 const CLAUDE_WINDOW = 1000000;
 const rates = new Map();
 const stats = new Map();
@@ -155,7 +157,7 @@ const COMPACT = '"subtype":"compact_boundary"';
 const FIRST_SCAN = 600000;
 const scans = new Map();
 export async function transcript(file) {
-  const size = Number(await sh("stat", ["-f", "%z", file]));
+  const size = Number(await sh("stat", statSize(file)));
   if (!size) return null;
   const seen = scans.get(file);
   if (seen?.compacts === null) return { compacts: null, bytes: size };

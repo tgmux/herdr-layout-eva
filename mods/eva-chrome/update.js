@@ -9,7 +9,9 @@ const LATEST = `https://api.github.com/repos/${REPO}/releases/latest`;
 const RELEASES = `https://github.com/${REPO}/releases`;
 // `open` is macOS's. On Windows cmd's `start` opens the URL (its empty "" is the window title).
 const openUrl = (url) =>
-  window()?.platform === "windows" ? exec("cmd", ["/c", "start", "", url]) : exec("open", [url]);
+  window()?.platform === "windows" ? exec("cmd", ["/c", "start", "", url])
+  : window()?.platform === "macos" ? exec("open", [url])
+  : exec("xdg-open", [url]);
 export const DAY = 24 * 3600000;
 const HOUR = 3600000;
 const SETTLE = 60000;
