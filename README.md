@@ -31,8 +31,9 @@ All art is original vector work. It recreates a mood (colors, type, shapes), not
 ## Requirements
 
 - herdr-app 0.1.16 or newer. `eva-spaces` stops folder watches with 0.1.16's `cancel()`, and `eva-toast` needs 0.1.15's layout `toast` field. A pane name given with Rename shows in the pane header from 0.1.17. The mods are clones of Herdr's shipped mods, so a later Herdr may need its changes merged in.
-- macOS, or Windows 11 (the Windows paths were written and tried there only, from PowerShell and fish (Cygwin) terminals). The titles use Hiragino Mincho ProN on macOS and the bundled Shippori Mincho everywhere else. Windows support is community-maintained; it isn't tested by the author.
-- For SYNC RATE on macOS: `sqlite3` and `jq` on PATH (both ship with macOS). On Windows: Windows PowerShell 5.1, which ships with Windows.
+- macOS, Windows 11 or Linux. The Windows paths were written and tried on Windows 11 only, from PowerShell and fish (Cygwin) terminals. The Linux paths were written and tried on CachyOS with KDE Plasma, from bash terminals; they read `/proc` and `/sys`, so they need no `sudo`. The titles use Hiragino Mincho ProN on macOS and the bundled Shippori Mincho everywhere else. Windows and Linux support are community-maintained; the author doesn't test them.
+- For SYNC RATE on macOS: `sqlite3` and `jq` on PATH (both ship with macOS). On Linux: `sqlite3`, `jq` and `lsof` on PATH, which some distributions don't install by default (Arch's packages are `sqlite`, `jq` and `lsof`), plus `pgrep` and `ps`, which nearly all do. On Windows: Windows PowerShell 5.1, which ships with Windows.
+- On Linux, the Files menu's Open items use `xdg-open` (xdg-utils), which desktop environments install.
 
 ## Install
 
