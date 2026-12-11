@@ -274,9 +274,9 @@ export default class Files extends View {
   }
 
   openMenu(path, entry) {
-    const mac = window()?.platform === "macos", local = !this.on;
+    const mac = window()?.platform === "macos", linux = window()?.platform === "linux", local = !this.on;
     openOverlay({ mod: "eva-files", kind: "popup", width: 260,
-      props: { fileMenu: { abs: under(this.root, path), rel: path, name: entry.name, dir: entry.dir, mac, local } } });
+      props: { fileMenu: { abs: under(this.root, path), rel: path, name: entry.name, dir: entry.dir, mac, linux, local } } });
   }
 
   menuInit(cx) {

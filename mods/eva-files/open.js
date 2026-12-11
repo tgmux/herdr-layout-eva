@@ -42,7 +42,13 @@ export function pickApps(raw, home) {
 
 const parent = (path) => path.replace(/\/[^/]*$/, "") || "/";
 
-export function menuItems({ abs, rel, dir, mac, local, apps }) {
+// Linux opens with xdg-open, which the desktop hands to its default app (kde-open, gio).
+// Without a known desktop it runs the app itself and waits for it to quit, so start it
+// detached, its output closed: exec returns at once and the app outlives exec's timeout.
+export const XDG_OPEN = '(xdg-open "$1" >/dev/null 2>&1 </dev/null &)';
+export const xdgOpen = (path) => ["sh", "-c", XDG_OPEN, "sh", path];
+
+export function menuItems({ abs, rel, dir, mac, linux, local, apps }) {
   const items = [];
   const add = (group, label, action, more) => items.push({ group, label, action, ...more });
   const def = apps?.find((a) => a.default);
@@ -52,6 +58,10 @@ export function menuItems({ abs, rel, dir, mac, local, apps }) {
     else if (def) add("open", `Open in ${def.name}`, { type: "exec", argv: ["open", "-a", def.path, abs] });
     else add("open", "Open", { type: "exec", argv: ["open", abs] });
     add("open", "Reveal in Finder", { type: "exec", argv: ["open", "-R", abs] });
+  }
+  if (linux && local) {
+    add("open", dir ? "Open in file manager" : "Open", { type: "exec", argv: xdgOpen(abs) });
+    add("open", "Open containing folder", { type: "exec", argv: xdgOpen(parent(abs)) });
   }
   add("copy", "Copy path", { type: "copy", text: abs });
   add("copy", "Copy relative path", { type: "copy", text: rel });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appName, menuHeight, menuItems, pickApps } from "../mods/eva-files/open.js";
+import { appName, menuHeight, menuItems, pickApps, xdgOpen, XDG_OPEN } from "../mods/eva-files/open.js";
 
 const HOME = "/Users/me";
 
@@ -97,6 +97,28 @@ describe("menuItems", () => {
   it("不是 macOS 或遠端機器：只剩複製路徑（本機才開 terminal）", () => {
     expect(labels(menuItems({ ...file, mac: false, local: true, apps: null }))).toEqual(["Copy path", "Copy relative path", "Open terminal here"]);
     expect(labels(menuItems({ ...file, mac: true, local: false, apps: null }))).toEqual(["Copy path", "Copy relative path"]);
+  });
+
+  it("Linux 本機檔案：用 xdg-open 開啟，另可開所在資料夾，沒有 Open with", () => {
+    const items = menuItems({ ...file, linux: true, local: true, apps: [] });
+    expect(labels(items)).toEqual(["Open", "Open containing folder", "Copy path", "Copy relative path", "Open terminal here"]);
+    expect(items[0].action).toEqual({ type: "exec", argv: ["sh", "-c", XDG_OPEN, "sh", "/repo/src/a.js"] });
+    expect(items[1].action).toEqual({ type: "exec", argv: xdgOpen("/repo/src") });
+  });
+
+  it("Linux 資料夾：用檔案管理員開，所在資料夾是上一層", () => {
+    const items = menuItems({ abs: "/repo/src", rel: "src", dir: true, linux: true, local: true, apps: [] });
+    expect(labels(items).slice(0, 2)).toEqual(["Open in file manager", "Open containing folder"]);
+    expect(items[0].action.argv.at(-1)).toBe("/repo/src");
+    expect(items[1].action.argv.at(-1)).toBe("/repo");
+  });
+
+  it("Linux 遠端機器：不開本機的 xdg-open", () => {
+    expect(labels(menuItems({ ...file, linux: true, local: false, apps: [] }))).toEqual(["Copy path", "Copy relative path"]);
+  });
+
+  it("xdg-open 在背景執行、關掉輸出，exec 不必等開出來的程式結束", () => {
+    expect(XDG_OPEN).toMatch(/^\(xdg-open "\$1" .*<\/dev\/null &\)$/);
   });
 
   it("每組開頭標 group，畫分隔線用", () => {
