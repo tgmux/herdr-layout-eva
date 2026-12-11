@@ -1,11 +1,18 @@
 import { describe, it, expect } from "vitest";
 import { execFileSync } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import {
   claudeRate,
   codexRate,
   opencodeRate,
   catalogPath,
   catalogQuery,
+  CATALOG_BASE_QUERY,
+  CATALOG_BASE_FILTER,
+  CATALOG_BASE_SCRIPT,
   rememberFound,
   elapsedMs,
   countCompacts,
@@ -160,6 +167,50 @@ describe("catalogQuery", () => {
   it("兩個版本都快取時只回最新那一列；查不到的 model 回空", () => {
     expect(run("glm-5.3-flash", row.v2, row.meta, row.v3)).toBe("1000000");
     expect(run("no-such-model", row.v2, row.meta, row.v3)).toBe("");
+  });
+});
+
+describe("CATALOG_BASE_SCRIPT", () => {
+  const MODEL = "deepseek-v4.1-flash-free";
+  const KV = `create table kv (key text primary key, value text not null,
+    time_created integer not null, time_updated integer not null);`;
+  // opencode 2.5: the providers array, gzipped and base64-encoded under `base`.
+  const v5 = (context) =>
+    JSON.stringify({
+      updatedAt: 1,
+      digest: "x",
+      version: "2.5.0",
+      base: gzipSync(
+        JSON.stringify([
+          { info: { id: "other" }, models: [{ id: MODEL, limit: { context: 1 } }] },
+          { info: { id: "opencode" }, models: [{ id: MODEL, limit: { context } }] },
+        ]),
+      ).toString("base64"),
+    });
+  const db = (...rows) => {
+    const file = join(mkdtempSync(join(tmpdir(), "eva-catalog-")), "opencode.db");
+    execFileSync("sqlite3", [file, KV, ...rows]);
+    return file;
+  };
+  const run = (file, model) =>
+    execFileSync("sh", ["-c", CATALOG_BASE_SCRIPT, "sh", file, CATALOG_BASE_QUERY, "opencode", model, CATALOG_BASE_FILTER], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  const row = (key, value) => `insert into kv values ('${key}', '${value}', 1, 1);`;
+
+  it("讀得到 opencode 2.5 用 gzip 壓縮的 models-dev:v5:catalog，只看指定 provider", () => {
+    expect(run(db(row("models-dev:v5:catalog", v5(200000))), MODEL)).toBe("200000");
+  });
+
+  it("v5 的 catalog 沒有 body，catalogQuery 讀不到，才輪到這裡", () => {
+    const file = db(row("models-dev:v5:catalog", v5(200000)));
+    expect(execFileSync("sqlite3", ["-readonly", file, catalogQuery("opencode", MODEL)], { encoding: "utf8" }).trim()).toBe("");
+  });
+
+  it("查不到的 model，或舊格式（沒有 base）的 catalog 都回空", () => {
+    expect(run(db(row("models-dev:v5:catalog", v5(200000))), "no-such-model")).toBe("");
+    expect(run(db(row("models-dev:v3:catalog", JSON.stringify({ updatedAt: 1, body: "{}" }))), MODEL)).toBe("");
   });
 });
 

@@ -65,7 +65,7 @@ It copies the new mods and theme over yours, and asks before replacing a `layout
 
 For SYNC RATE, `eva-agents` does the following every 15 seconds for each local agent:
 
-- It runs `pgrep`, `ps`, `lsof`, `grep`, `tail`, `sqlite3` (read-only) and `jq` to find the agent's session.
+- It runs `pgrep`, `ps`, `lsof`, `grep`, `tail`, `sqlite3` (read-only) and `jq` to find the agent's session, plus `base64` and `gunzip` to read OpenCode 2.5's compressed model catalog.
 - **Claude Code:** it reads `~/.claude/sessions/<pid>.json` (including the session's version), the last few MB of that session's transcript under `~/.claude/projects/`, and `~/.claude/settings.json`. For 圧縮 and 記録 it takes the transcript's size and scans the bytes appended since the last poll for compaction markers. The first poll after Herdr starts greps each transcript once in full, which takes about 40 seconds for a 4.6 GB one. If that scan fails, the card shows `圧縮 --` instead of retrying every poll.
 - **Codex:** it reads `~/.codex/state_*.sqlite` and the session's rollout file.
 - **OpenCode:** it reads `~/.local/share/opencode/opencode.db` and `~/.cache/opencode/models.json`.

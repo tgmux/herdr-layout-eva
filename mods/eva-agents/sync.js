@@ -281,6 +281,17 @@ export const catalogQuery = (provider, model) =>
   `select json_extract(json_extract(value, '$.body'), '${catalogPath(provider, model)}')
     from kv where key glob 'models-dev:v*:catalog' order by key desc limit 1`;
 
+// OpenCode 2.5 (models-dev:v5:catalog) keeps the catalog gzipped instead:
+// {updatedAt, digest, version, base}, where base is base64 of a gzipped JSON array of
+// providers, [{info: {id}, models: [{id, limit: {context}}]}]. sqlite can't gunzip, so a
+// pipeline decodes it: $1 db, $2 CATALOG_BASE_QUERY, $3 provider, $4 model, $5 the jq filter.
+export const CATALOG_BASE_QUERY = `select json_extract(value, '$.base')
+    from kv where key glob 'models-dev:v*:catalog' order by key desc limit 1`;
+export const CATALOG_BASE_FILTER =
+  "first(.[] | select(.info.id == $p) | .models[] | select(.id == $m) | .limit.context) // empty";
+export const CATALOG_BASE_SCRIPT =
+  'sqlite3 -readonly "$1" "$2" | base64 --decode | gunzip | jq -r --arg p "$3" --arg m "$4" "$5"';
+
 export const rememberFound = (lookup) => {
   const found = new Map();
   return async (...args) => {
@@ -312,6 +323,18 @@ const opencodeWindow = rememberFound(
         "-readonly",
         `${home()}/.local/share/opencode/opencode.db`,
         catalogQuery(provider, model),
+      ]).catch(() => ""),
+    ) ||
+    Number(
+      await sh("sh", [
+        "-c",
+        CATALOG_BASE_SCRIPT,
+        "sh",
+        `${home()}/.local/share/opencode/opencode.db`,
+        CATALOG_BASE_QUERY,
+        provider,
+        model,
+        CATALOG_BASE_FILTER,
       ]).catch(() => ""),
     ) ||
     null,
