@@ -8,10 +8,12 @@ const REPO = "Dylan0203/herdr-layout-eva";
 const LATEST = `https://api.github.com/repos/${REPO}/releases/latest`;
 const RELEASES = `https://github.com/${REPO}/releases`;
 // `open` is macOS's. On Windows cmd's `start` opens the URL (its empty "" is the window title).
+// On Linux xdg-open may wait for the browser it starts to quit, so it starts detached. An
+// unknown platform (window() still null) keeps `open`, as before Linux was added.
 const openUrl = (url) =>
   window()?.platform === "windows" ? exec("cmd", ["/c", "start", "", url])
-  : window()?.platform === "macos" ? exec("open", [url])
-  : exec("xdg-open", [url]);
+  : window()?.platform === "linux" ? exec("sh", ["-c", '(xdg-open "$1" >/dev/null 2>&1 </dev/null &)', "sh", url])
+  : exec("open", [url]);
 export const DAY = 24 * 3600000;
 const HOUR = 3600000;
 const SETTLE = 60000;
