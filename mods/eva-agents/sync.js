@@ -216,18 +216,24 @@ async function claude(pid, address) {
   return lastMatching(file, '"usage"', (text) => claudeRate(text, settings));
 }
 
+// The agent's working folder, from lsof's `-Fn` output. On Linux Codex makes its process
+// non-dumpable, so not even its own user may read /proc/<pid>/cwd: lsof then prints
+// "/proc/<pid>/cwd (readlink: Permission denied)" where the path would be. Such a line is no
+// folder (null), and the caller falls back to the one Herdr reports for the terminal.
+export const lsofCwd = (text) => {
+  const name = text.split("\n").find((l) => l.startsWith("n"))?.slice(1);
+  return name?.startsWith("/") && !/ \([a-z]+: [^)]*\)$/.test(name) ? name : null;
+};
+const cwdOf = async (pid, folder) =>
+  lsofCwd(await sh("lsof", ["-a", "-p", pid, "-d", "cwd", "-Fn"]).catch(() => "")) ?? folder ?? null;
+
 // Codex sessions are written by a shared app-server, not the codex process: find the
 // thread by its resume id, else the newest interactive thread in the agent's folder.
-async function codex(pid) {
+async function codex(pid, _address, folder) {
   const argv = await sh("ps", ["-o", "command=", "-p", pid]);
   if (!/\bcodex\b/.test(argv)) return null; // a shell between the terminal and codex
   const id = argv.match(/\bresume\s+([0-9a-f-]{36})\b/)?.[1];
-  const cwd = id
-    ? null
-    : (await sh("lsof", ["-a", "-p", pid, "-d", "cwd", "-Fn"]))
-        .split("\n")
-        .find((l) => l.startsWith("n"))
-        ?.slice(1);
+  const cwd = id ? null : await cwdOf(pid, folder);
   if (!id && !cwd) return null;
   const where = id
     ? `id = '${id}'`
@@ -319,13 +325,10 @@ const opencodeWindow = rememberFound(
     null,
 );
 
-async function opencode(pid) {
+async function opencode(pid, _address, folder) {
   const argv = await sh("ps", ["-o", "command=", "-p", pid]);
   if (!/\bopencode\b/.test(argv) || /\bserve\b/.test(argv)) return null;
-  const cwd = (await sh("lsof", ["-a", "-p", pid, "-d", "cwd", "-Fn"]))
-    .split("\n")
-    .find((l) => l.startsWith("n"))
-    ?.slice(1);
+  const cwd = await cwdOf(pid, folder);
   if (!cwd) return null;
   const started = Math.floor(
     Date.now() - elapsedMs(await sh("ps", ["-o", "etime=", "-p", pid])),
@@ -457,7 +460,8 @@ async function poll() {
     try {
       let value = null;
       for (const pid of await descendants(t.pid)) {
-        value = await READERS[t.program.key](pid, t.address).catch(() => null);
+        // The folder Herdr reports, for when the agent's own cwd can't be read.
+        value = await READERS[t.program.key](pid, t.address, t.foreground?.cwd ?? t.cwd).catch(() => null);
         if (value != null) break;
       }
       record(t.address, value);

@@ -7,6 +7,7 @@ import {
   catalogPath,
   catalogQuery,
   rememberFound,
+  lsofCwd,
   elapsedMs,
   countCompacts,
   formatSize,
@@ -160,6 +161,18 @@ describe("catalogQuery", () => {
   it("兩個版本都快取時只回最新那一列；查不到的 model 回空", () => {
     expect(run("glm-5.3-flash", row.v2, row.meta, row.v3)).toBe("1000000");
     expect(run("no-such-model", row.v2, row.meta, row.v3)).toBe("");
+  });
+});
+
+describe("lsofCwd", () => {
+  it("從 lsof -Fn 的 n 行讀出工作資料夾", () => {
+    expect(lsofCwd("p907167\nfcwd\nn/home/me/repo\n")).toBe("/home/me/repo");
+    expect(lsofCwd("p1\nfcwd\nn/home/me/my (old) repo\n")).toBe("/home/me/my (old) repo");
+  });
+
+  it("Linux 上 Codex 的程序不可 dump，讀不到 cwd 時回 null，改用 Herdr 回報的資料夾", () => {
+    expect(lsofCwd("p907171\nfcwd\nn/proc/907171/cwd (readlink: Permission denied)\n")).toBeNull();
+    expect(lsofCwd("")).toBeNull();
   });
 });
 
