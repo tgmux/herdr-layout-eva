@@ -5,6 +5,16 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.0] - 2026-12-27
+
+_tracks tag `v0.14.0`_
+
+### Added
+- The line under each toast is now a real countdown that drains over the time left, except with MOTION off or on a toast that stays until closed, where it remains a still stub.
+
+### Changed
+- Toasts stay on screen longer, giving you more time to read them: errors and warnings for 15 s and others for 10 s (up from Herdr's 8 s and 5 s), while a toast with its own timeout keeps it.
+
 ## [0.13.0] - 2026-12-12
 
 _tracks tag `v0.13.0`_

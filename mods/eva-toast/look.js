@@ -43,3 +43,23 @@ export function loginCommand(body) {
     );
   return m ? { machine: m[1], command: `hc machine login ${m[1]}` } : null;
 }
+
+// How long a toast stays up, in ms. Herdr's own defaults are 8 s and 5 s.
+const STAY = { error: 15000, warning: 15000 };
+const STAY_OTHERS = 10000;
+
+// Herdr fixes a toast's closing time when it opens, so the only way to keep one
+// up longer is to post it again with a timeout. Null when it already has one.
+export function repost({ overlay: _overlay, ...note }) {
+  if (typeof note.timeout === "number") return null;
+  return { ...note, timeout: STAY[note.level] ?? STAY_OTHERS };
+}
+
+// Longer than this means "until closed" (the update notice): no countdown.
+const LONGEST_COUNTDOWN = 60000;
+
+export const countsDown = (timeout) => timeout <= LONGEST_COUNTDOWN;
+
+// How much of its time a toast has left, 1 to 0.
+export const shareLeft = (timeout, elapsed) =>
+  Math.max(0, 1 - elapsed / timeout);

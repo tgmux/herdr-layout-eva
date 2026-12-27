@@ -2,18 +2,71 @@
 // Herdr draws the 340×72 frame (rounded border, shadow); this fills it with a
 // cut-corner level plate (警告 / 注意 / 完了 / 通報) and the title and body.
 // Click runs the notification's action and closes it; × closes it without the action.
+// The rule under the text drains over the time the toast has left.
 
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { props, closeOverlay, run } from "herdr";
-import { C, mincho, MONO, cut, fill, blink } from "./eva.js";
-import { look, loginCommand } from "./look.js";
+import { props, closeOverlay, run, notify, checking } from "herdr";
+import { C, mincho, MONO, cut, fill, blink, motion, unzoom } from "./eva.js";
+import { look, loginCommand, repost, countsDown, shareLeft } from "./look.js";
 
 const PLATE_W = 58,
   PLATE_H = 50,
   NOTCH = 9;
 
 export default class Toast extends View {
+  init() {
+    this.bornAt = Date.now();
+    this.lead = null; // the draining lead's starting width, once measured
+    this.left = null; // ms to drain over, once draining
+    if (checking()) return;
+    const p = props() ?? {};
+    const again = repost(p);
+    if (!again) return;
+    this.replaced = true;
+    closeOverlay(p.overlay);
+    notify(again);
+  }
+
+  // A purple rule with a level-colored lead. The lead drains to nothing as the
+  // toast's time runs out; it stays a short stub when nothing counts down.
+  rule(p, l) {
+    const lead = C[l.plate === "purple" ? "white" : l.plate];
+    const track = div()
+      .id("toast-rule")
+      .relative()
+      .w_full()
+      .h(2)
+      .bg(C.purple + "99");
+    const bar = div().absolute().top(0).left(0).h(2).bg(lead);
+    if (!motion() || !countsDown(p.timeout)) return track.child(bar.w(22));
+    return track
+      .on_size_change((size, cx) => {
+        if (this.lead !== null) return;
+        // First painted late when the window was hidden: start from what's left.
+        const share = () => shareLeft(p.timeout, Date.now() - this.bornAt);
+        this.lead = unzoom(size.width) * share();
+        cx.notify();
+        // Drawn still first, so the transition has a width to start from.
+        cx.spawn(async (cx) => {
+          await cx.sleep(16);
+          this.left = p.timeout * share();
+          cx.notify();
+        });
+      })
+      .when(this.lead !== null, (el) =>
+        el.child(
+          bar
+            .id("toast-countdown")
+            .w(this.left === null ? this.lead : 0)
+            .transition("width", {
+              duration: this.left ?? p.timeout,
+              easing: "linear",
+            }),
+        ),
+      );
+  }
+
   plate(p, l) {
     const shape = cut(PLATE_W, PLATE_H, { tl: NOTCH, br: NOTCH });
     const el = v_flex()
@@ -47,6 +100,7 @@ export default class Toast extends View {
   }
 
   render() {
+    if (this.replaced) return div().size_full().bg(C.deep);
     const p = props() ?? {};
     const l = look(p.level);
     const login = loginCommand(p.body);
@@ -141,25 +195,7 @@ export default class Toast extends View {
                 ),
             ),
           )
-          // A purple rule with a short level-colored lead.
-          .child(
-            h_flex()
-              .h(2)
-              .w_full()
-              .child(
-                div()
-                  .w(22)
-                  .h_full()
-                  .flex_none()
-                  .bg(C[l.plate === "purple" ? "white" : l.plate]),
-              )
-              .child(
-                div()
-                  .flex_1()
-                  .h_full()
-                  .bg(C.purple + "99"),
-              ),
-          ),
+          .child(this.rule(p, l)),
       )
       .child(
         div()
